@@ -92,7 +92,12 @@ impl<S: BroadcastSink> Supervisor<S> {
             )
             .await?
         {
-            ResumeReservationOutcome::Reserved(r) => self.spawn_inner(req, r).await,
+            ResumeReservationOutcome::Reserved(r) => {
+                if let Some(restart) = restart {
+                    r.lease().set_carried_prompts(restart.carried().clone());
+                }
+                self.spawn_inner(req, r).await
+            }
             ResumeReservationOutcome::AlreadyPresent => {
                 Err(SupervisorError::AlreadyRunning(req.session_id))
             }
@@ -159,7 +164,7 @@ impl<S: BroadcastSink> Supervisor<S> {
         let restart_authorized = restart.is_some_and(|claim| {
             claim.session_id == session_id
                 && Arc::ptr_eq(&claim.requests, &self.restart_requests)
-                && active_restart.is_some_and(|(request_id, token)| {
+                && active_restart.is_some_and(|(request_id, token, _)| {
                     *request_id == claim.request_id && !token.is_cancelled()
                 })
         });
