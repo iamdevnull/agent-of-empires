@@ -339,6 +339,18 @@ fn capture_output(success: bool, stdout: &[u8]) -> Option<String> {
     success.then(|| String::from_utf8_lossy(stdout).into_owned())
 }
 
+/// A command that outran its deadline is `None`, the same as a failed capture; any other I/O
+/// error stays an error.
+fn timed_out_as_none(
+    result: std::io::Result<std::process::Output>,
+) -> std::io::Result<Option<std::process::Output>> {
+    match result {
+        Ok(output) => Ok(Some(output)),
+        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 /// Capture `pane_id` only while `session_name` still lists it. Membership comes from the
 /// session's own pane list, not the bare id, which resolves through whichever session sharing a
 /// linked window was active last. One tmux call frames its markers with a per-call nonce that
@@ -349,8 +361,8 @@ fn capture_pane_in_session(
     lines: usize,
 ) -> std::io::Result<Option<String>> {
     let nonce = uuid::Uuid::new_v4().simple().to_string();
-    let output = crate::tmux::tmux_command()
-        .args([
+    let Some(output) = timed_out_as_none(crate::tmux::TmuxCommandDeadline::new().run(
+        crate::tmux::tmux_command().args([
             "list-panes",
             "-s",
             "-t",
@@ -369,8 +381,11 @@ fn capture_pane_in_session(
             "-e",
             "-S",
             &format!("-{lines}"),
-        ])
-        .output()?;
+        ]),
+    ))?
+    else {
+        return Ok(None);
+    };
     let Some(text) = capture_output(output.status.success(), &output.stdout) else {
         return Ok(None);
     };
@@ -901,17 +916,28 @@ impl Session {
     }
 
     fn capture_target(&self, target: &str, lines: usize) -> Result<Option<String>> {
-        let output = crate::tmux::tmux_command()
-            .args([
-                "capture-pane",
-                "-t",
-                target,
-                "-p",
-                "-e",
-                "-S",
-                &format!("-{}", lines),
-            ])
-            .output()?;
+        self.capture_target_with_deadline(target, lines, &crate::tmux::TmuxCommandDeadline::new())
+    }
+
+    /// `None` also when `deadline` runs out, so a stalled tmux reads as a failed capture.
+    fn capture_target_with_deadline(
+        &self,
+        target: &str,
+        lines: usize,
+        deadline: &crate::tmux::TmuxCommandDeadline,
+    ) -> Result<Option<String>> {
+        let Some(output) = timed_out_as_none(deadline.run(crate::tmux::tmux_command().args([
+            "capture-pane",
+            "-t",
+            target,
+            "-p",
+            "-e",
+            "-S",
+            &format!("-{}", lines),
+        ])))?
+        else {
+            return Ok(None);
+        };
         Ok(capture_output(output.status.success(), &output.stdout))
     }
 
@@ -935,7 +961,8 @@ impl Session {
     }
 
     /// Wait for any known marker, or for two stable captures when no marker exists.
-    /// The polling budget bounds readiness checks, not each native subprocess.
+    /// The polling budget is checked between captures; each capture adds at most one tmux
+    /// command timeout.
     /// Returns false when the budget ran out first.
     pub fn wait_until_ready(
         &self,
@@ -3290,6 +3317,18 @@ mod tests {
             Session::from_name(&format!("aoe_test_no_such_session_{}", std::process::id()));
         assert!(missing.try_capture_pane(10).is_err());
         assert_eq!(missing.capture_pane(10).unwrap(), "");
+    }
+
+    #[test]
+    fn a_capture_past_its_deadline_is_a_failed_capture() {
+        let session = Session::from_name("aoe_test_capture_deadline");
+        let expired = crate::tmux::TmuxCommandDeadline::expiring_after_commands(0);
+        assert_eq!(
+            session
+                .capture_target_with_deadline("%0", 0, &expired)
+                .unwrap(),
+            None
+        );
     }
 
     #[test]
