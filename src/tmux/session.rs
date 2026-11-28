@@ -961,8 +961,8 @@ impl Session {
     }
 
     /// Wait for any known marker, or for two stable captures when no marker exists.
-    /// The polling budget is checked between captures; each capture adds at most one tmux
-    /// command timeout.
+    /// The polling budget is checked between captures; each capture adds at most two tmux
+    /// command timeouts, one to resolve the pane and one to capture it.
     /// Returns false when the budget ran out first.
     pub fn wait_until_ready(
         &self,
