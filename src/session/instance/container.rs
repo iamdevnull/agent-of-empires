@@ -757,7 +757,22 @@ impl Instance {
         container.remove_stranded_named_ignore_volumes(&self.id, &stranded);
         container_config::place_shadowed_credential_mountpoints(&config);
         checkpoint()?;
+        // Held across create so the inode cannot be freed and reused meanwhile.
+        let root_before = self.open_workspace_root();
         let (container_id, created) = container.create(&config)?;
+        let workspace_root_identity = match (created, root_before) {
+            (true, Some((_root, before))) => {
+                let after = self.open_workspace_root().map(|(_, identity)| identity);
+                if after != Some(before) {
+                    anyhow::bail!(
+                        "{} changed while its sandbox container was created",
+                        self.project_path
+                    );
+                }
+                Some(before)
+            }
+            _ => None,
+        };
         self.identity_publisher_launched = config.identity_publisher_installed
             && identity_publisher_dependencies_available(&container)
             && self.hook_session_publisher_allowed_by_argv();
@@ -768,9 +783,27 @@ impl Instance {
             // Pin the workdir to exactly what the container was built with, so
             // later `docker exec -w` can never drift from it (#2414).
             sandbox.container_workdir = Some(config.working_dir.clone());
+            // A reused container keeps its identity; recording one now would bless
+            // a root nothing shows it was built against.
+            if created {
+                sandbox.workspace_root_identity = workspace_root_identity;
+            }
         }
 
         Ok((container, created))
+    }
+
+    /// The project root as ACP pins it, with its identity.
+    fn open_workspace_root(
+        &self,
+    ) -> Option<(
+        crate::session::AnchoredDir,
+        crate::session::DirectoryIdentity,
+    )> {
+        let root = Path::new(&self.project_path).canonicalize().ok()?;
+        let dir = crate::session::AnchoredDir::open_traversal(&root).ok()?;
+        let identity = dir.directory_identity().ok()?;
+        Some((dir, identity))
     }
 
     /// Store-scoped `try_reconcile_from_disk`: `Ok(false)` when the row is
@@ -1820,6 +1853,7 @@ mod tests {
             before_start_env: Vec::new(),
             before_start_hook_env: Vec::new(),
             container_workdir: None,
+            workspace_root_identity: None,
         });
         inst
     }
@@ -4175,6 +4209,7 @@ mod tests {
             before_start_env: Vec::new(),
             before_start_hook_env: Vec::new(),
             container_workdir: None,
+            workspace_root_identity: None,
         });
 
         // Bug reproduction: with nothing pinned, the live recompute can't resolve
@@ -4205,6 +4240,7 @@ mod tests {
             before_start_env: Vec::new(),
             before_start_hook_env: Vec::new(),
             container_workdir: Some("/workspace/Thymeline-worktrees/groceries".to_string()),
+            workspace_root_identity: None,
         });
 
         inst.adopt_container_workdir(None);
@@ -4298,6 +4334,7 @@ claude-personal = "~/.claude-global"
             before_start_env: Vec::new(),
             before_start_hook_env: Vec::new(),
             container_workdir: None,
+            workspace_root_identity: None,
         });
         for (case, declared_agent, entries, expected) in cases {
             fs::write(
@@ -4480,6 +4517,7 @@ claude-personal = "~/.claude-global"
                 before_start_env: Vec::new(),
                 before_start_hook_env: Vec::new(),
                 container_workdir: None,
+                workspace_root_identity: None,
             });
             instance.sandbox_store_generation =
                 crate::session::config::container_config::CURRENT_SANDBOX_STORE_GENERATION;
@@ -4566,6 +4604,7 @@ claude-personal = "~/.claude-global"
                 before_start_env: Vec::new(),
                 before_start_hook_env: Vec::new(),
                 container_workdir: None,
+                workspace_root_identity: None,
             });
             assert_eq!(
                 instance
@@ -4672,6 +4711,7 @@ claude-personal = "~/.claude-global"
                 before_start_env: Vec::new(),
                 before_start_hook_env: Vec::new(),
                 container_workdir: None,
+                workspace_root_identity: None,
             });
             let id = instance.id.clone();
             storage

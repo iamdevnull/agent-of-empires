@@ -3653,6 +3653,7 @@ mod tests {
             before_start_env: Vec::new(),
             before_start_hook_env: Vec::new(),
             container_workdir: None,
+            workspace_root_identity: None,
         });
         inst.source_profile = "default".to_string();
         let id = inst.id.clone();
@@ -3761,6 +3762,7 @@ mod tests {
             before_start_env: Vec::new(),
             before_start_hook_env: Vec::new(),
             container_workdir: None,
+            workspace_root_identity: None,
         });
         let id = inst.id.clone();
         let state = seeded_state(inst).await;
@@ -3898,6 +3900,7 @@ mod tests {
                 before_start_env: Vec::new(),
                 before_start_hook_env: Vec::new(),
                 container_workdir: None,
+                workspace_root_identity: None,
             });
             inst
         };
@@ -4005,6 +4008,7 @@ mod tests {
                 before_start_env: Vec::new(),
                 before_start_hook_env: Vec::new(),
                 container_workdir: None,
+                workspace_root_identity: None,
             });
             let id = inst.id.clone();
             let state = seeded_state(inst).await;
@@ -4116,6 +4120,7 @@ mod tests {
                 before_start_env: Vec::new(),
                 before_start_hook_env: Vec::new(),
                 container_workdir: None,
+                workspace_root_identity: None,
             });
             let id = inst.id.clone();
             let state = seeded_state(inst).await;
@@ -4202,6 +4207,7 @@ mod tests {
             before_start_env: Vec::new(),
             before_start_hook_env: Vec::new(),
             container_workdir: None,
+            workspace_root_identity: None,
         });
         let id = inst.id.clone();
         let state = seeded_state(inst).await;
@@ -4276,6 +4282,7 @@ mod tests {
             before_start_env: Vec::new(),
             before_start_hook_env: Vec::new(),
             container_workdir: None,
+            workspace_root_identity: None,
         });
         let id = inst.id.clone();
         let state = seeded_state(inst).await;
