@@ -3755,7 +3755,9 @@ fn takes_default_instructions(
     synthesized: bool,
     origin: crate::daemon::PromptOrigin,
 ) -> bool {
-    !synthesized && origin != crate::daemon::PromptOrigin::Aoe && !text.starts_with('/')
+    !synthesized
+        && origin != crate::daemon::PromptOrigin::Aoe
+        && !text.trim_start().starts_with('/')
 }
 
 /// `instructions` and a blank line before `text`, when the instructions are
@@ -3779,6 +3781,7 @@ mod tests {
         let skip_cases = [
             ("hi", false, Dashboard, true),
             ("/clear", false, Dashboard, false),
+            ("  /compact", false, Dashboard, false),
             ("hi", true, Dashboard, false),
             ("hi", false, Aoe, false),
         ];
