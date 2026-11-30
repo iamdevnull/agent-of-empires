@@ -2673,6 +2673,7 @@ pub struct WebConfig {
         label = "Open the diff panel in Sessions",
         widget = "toggle",
         web_only,
+        web_tab = "panels",
         global_only,
         summary = "Show the changed files beside every Session you haven't arranged yourself."
     )]
@@ -2685,6 +2686,7 @@ pub struct WebConfig {
         label = "Open a terminal panel in Sessions",
         widget = "toggle",
         web_only,
+        web_tab = "panels",
         global_only,
         summary = "Show a shell beside every Session you haven't arranged yourself."
     )]
@@ -2696,6 +2698,7 @@ pub struct WebConfig {
         label = "Open plugin panels automatically",
         widget = "toggle",
         web_only,
+        web_tab = "panels",
         global_only,
         summary = "Add panes from installed plugins, such as the GitHub pull-request pane, as they load."
     )]
