@@ -29,7 +29,6 @@ import { SchemaSection } from "./settings/SchemaSection";
 import { SelectField } from "./settings/FormFields";
 import { DiffSettings } from "./settings/DiffSettings";
 import { PanelsSettings } from "./settings/PanelsSettings";
-import { PANEL_SETTING_FIELDS } from "../lib/panelDefaults";
 import { TelemetrySettings } from "./settings/TelemetrySettings";
 import { CityHallSettings } from "./settings/CityHallSettings";
 import { PluginsSettings } from "./settings/PluginsSettings";
@@ -53,33 +52,8 @@ import { StructuredViewDisplaySettings } from "./settings/StructuredViewDisplayS
 import { ProfilesSection } from "./profiles/ProfilesSection";
 import { ProfileSelector } from "./settings/ProfileSelector";
 import { safeGetItem, safeSetItem } from "../lib/safeStorage";
-import { tabOf, type SettingsSearchHit } from "./settings/settingsSearchIndex";
-
-export type TabId =
-  | "profiles"
-  | "session"
-  | "sandbox"
-  | "worktree"
-  | "theme"
-  | "diff"
-  | "sound"
-  | "tmux"
-  | "systemd"
-  | "updates"
-  | "telemetry"
-  | "notifications"
-  | "panels"
-  | "terminal"
-  | "security"
-  | "devices"
-  | "structured-view"
-  | "mcp"
-  | "skills"
-  | "suggestions"
-  | "logging"
-  | "logs"
-  | "plugins"
-  | "cityhall";
+import { tabOf, fieldsOnTab, type SettingsSearchHit } from "./settings/settingsSearchIndex";
+import { isTabId, type TabId } from "./settings/settingsTabs";
 
 type SidebarItem = { kind: "tab"; id: TabId; label: string; icon?: ReactNode } | { kind: "divider"; label: string };
 
@@ -208,37 +182,6 @@ interface Props {
 }
 
 const LAST_TAB_KEY = "aoe-settings-last-tab";
-
-const ALL_TAB_IDS = new Set<TabId>([
-  "profiles",
-  "session",
-  "sandbox",
-  "worktree",
-  "theme",
-  "diff",
-  "sound",
-  "tmux",
-  "systemd",
-  "updates",
-  "telemetry",
-  "notifications",
-  "panels",
-  "terminal",
-  "security",
-  "devices",
-  "structured-view",
-  "mcp",
-  "skills",
-  "suggestions",
-  "logging",
-  "logs",
-  "plugins",
-  "cityhall",
-]);
-
-function isTabId(value: unknown): value is TabId {
-  return typeof value === "string" && ALL_TAB_IDS.has(value as TabId);
-}
 
 // Tabs whose body is rendered (wholly or partly) by the schema-driven
 // SchemaSection. They share one loading/error guard so a slow or failed
@@ -704,7 +647,7 @@ export function SettingsView({
                   focusRequest={focusRequest}
                   values={web}
                   onSaveField={sendSave}
-                  onlyFields={PANEL_SETTING_FIELDS}
+                  onlyFields={fieldsOnTab(schema, "web", "panels")}
                 />
               ))}
             <PanelsSettings />
@@ -817,7 +760,7 @@ export function SettingsView({
                     focusRequest={focusRequest}
                     values={web}
                     onSaveField={sendSave}
-                    hideFields={PANEL_SETTING_FIELDS}
+                    hideFields={fieldsOnTab(schema, "web", "panels")}
                   />
                 ))}
             </div>
