@@ -65,19 +65,15 @@ pub enum Order {
     Desc,
 }
 
-/// Uses anonymous `?` placeholders, so callers bind positionally: topic or cutoff first,
-/// then these patterns in order.
-fn not_like_clauses(prefixes: &[&str]) -> (String, Vec<String>) {
-    let fragment = prefixes
-        .iter()
-        .map(|_| "AND event_json NOT LIKE ?")
-        .collect::<Vec<_>>()
-        .join("\n               ");
-    let patterns = prefixes
-        .iter()
-        .map(|name| format!("{{\"{name}\":%"))
-        .collect();
-    (fragment, patterns)
+/// Matches on the discriminant column, which also covers unit variants stored as a bare
+/// `"Name"`. Uses anonymous `?` placeholders, so callers bind topic or cutoff first, then
+/// the names in order.
+fn not_pinned_clause(names: &[&str]) -> String {
+    if names.is_empty() {
+        return String::new();
+    }
+    let placeholders = vec!["?"; names.len()].join(", ");
+    format!("AND (discriminant IS NULL OR discriminant NOT IN ({placeholders}))")
 }
 
 fn create_owner_only(path: &Path) -> std::io::Result<()> {
@@ -293,7 +289,7 @@ pub fn prune_retention(
     schema: &Schema,
     topic: &str,
     max_events: usize,
-    pinned_prefixes: &[&str],
+    pinned_names: &[&str],
 ) {
     if max_events == 0 {
         return;
@@ -317,11 +313,15 @@ pub fn prune_retention(
     let Some(cutoff) = cutoff else {
         return;
     };
-    let (clauses, patterns) = not_like_clauses(pinned_prefixes);
+    let clauses = not_pinned_clause(pinned_names);
     // Deleting blobs whose events survive would leave replay pointing at missing data.
     let prune_sql = format!("DELETE FROM {events} WHERE session_id = ? AND seq <= ? {clauses}");
     let mut prune_params: Vec<Value> = vec![Value::Text(topic.to_owned()), Value::Integer(cutoff)];
-    prune_params.extend(patterns.into_iter().map(Value::Text));
+    prune_params.extend(
+        pinned_names
+            .iter()
+            .map(|name| Value::Text((*name).to_owned())),
+    );
     match conn.execute(&prune_sql, params_from_iter(prune_params)) {
         Ok(0) => return,
         Ok(pruned) => {
