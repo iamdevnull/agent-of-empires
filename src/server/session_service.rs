@@ -3896,6 +3896,16 @@ mod tests {
         let storage = crate::session::Storage::new_unwatched("default")?;
         let state = crate::server::test_support::build_test_app_state(Vec::new());
         crate::server::test_support::refresh_canonical_metadata_for_test(&state).await;
+        // The session below starts this process's private tmux server, which outlives the process.
+        struct PrivateServer;
+        impl Drop for PrivateServer {
+            fn drop(&mut self) {
+                let _ = crate::tmux::run_tmux_command_with_timeout(
+                    crate::tmux::tmux_query_command().arg("kill-server"),
+                );
+            }
+        }
+        let _server = PrivateServer;
         let mut spec = test_spec();
         spec.scratch = true;
         spec.view = crate::session::View::Terminal;
