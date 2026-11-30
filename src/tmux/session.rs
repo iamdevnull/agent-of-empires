@@ -351,6 +351,26 @@ fn timed_out_as_none(
     }
 }
 
+/// `None` when `deadline` runs out, so a stalled tmux reads as an unanswered probe.
+fn pane_is_live_with_deadline(
+    pane: &str,
+    deadline: &crate::tmux::TmuxCommandDeadline,
+) -> std::io::Result<Option<bool>> {
+    let Some(output) = timed_out_as_none(deadline.run(crate::tmux::tmux_command().args([
+        "display-message",
+        "-p",
+        "-t",
+        pane,
+        "#{pane_dead}",
+    ])))?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "0",
+    ))
+}
+
 /// Capture `pane_id` only while `session_name` still lists it. Membership comes from the
 /// session's own pane list, not the bare id, which resolves through whichever session sharing a
 /// linked window was active last. One tmux call frames its markers with a per-call nonce that
@@ -999,13 +1019,13 @@ impl Session {
             ready_markers,
             |_| None,
             || {
-                let live = crate::tmux::tmux_command()
-                    .args(["display-message", "-p", "-t", pane, "#{pane_dead}"])
-                    .output()?;
-                if !live.status.success() || String::from_utf8_lossy(&live.stdout).trim() != "0" {
-                    bail!("tmux pane '{pane}' is gone or dead");
+                let deadline = crate::tmux::TmuxCommandDeadline::new();
+                match pane_is_live_with_deadline(pane, &deadline)? {
+                    None => return Ok(None),
+                    Some(false) => bail!("tmux pane '{pane}' is gone or dead"),
+                    Some(true) => {}
                 }
-                self.capture_target(pane, 0)
+                self.capture_target_with_deadline(pane, 0, &deadline)
             },
         )
     }
@@ -3329,6 +3349,12 @@ mod tests {
                 .unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn a_liveness_probe_past_its_deadline_is_unanswered() {
+        let expired = crate::tmux::TmuxCommandDeadline::expiring_after_commands(0);
+        assert_eq!(pane_is_live_with_deadline("%0", &expired).unwrap(), None);
     }
 
     #[test]
