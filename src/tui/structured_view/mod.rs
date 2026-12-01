@@ -1339,7 +1339,7 @@ fn pending_url_resolution(
     url_resolution(state, toast_deadline, value, url)
 }
 
-/// The answer to a URL picker row. Accept only follows a successful open, so
+/// The answer to a URL picker row. Open only follows a successful open, so
 /// a failed open toasts and returns `None`, leaving the elicitation pending.
 fn url_resolution(
     state: &mut StructuredViewState,
@@ -1359,9 +1359,7 @@ fn url_resolution(
         ))
     };
     match opened {
-        Ok(()) => Some(ElicitationResolution::Accept {
-            answers: std::collections::BTreeMap::new(),
-        }),
+        Ok(()) => Some(ElicitationResolution::Open),
         Err(e) => {
             set_toast(
                 state,
@@ -2661,10 +2659,7 @@ mod tests {
         let url = url.clone();
 
         let accept = url_resolution(&mut state, &mut deadline, URL_OPEN, &url);
-        assert!(matches!(
-            accept,
-            Some(ElicitationResolution::Accept { answers }) if answers.is_empty()
-        ));
+        assert!(matches!(accept, Some(ElicitationResolution::Open)));
         assert_eq!(std::fs::read_to_string(&log).unwrap(), format!("{url}\n"));
 
         let decline = url_resolution(&mut state, &mut deadline, "decline", &url);
