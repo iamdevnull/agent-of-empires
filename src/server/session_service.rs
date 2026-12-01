@@ -3896,16 +3896,18 @@ mod tests {
         let storage = crate::session::Storage::new_unwatched("default")?;
         let state = crate::server::test_support::build_test_app_state(Vec::new());
         crate::server::test_support::refresh_canonical_metadata_for_test(&state).await;
-        // The session below starts this process's private tmux server, which outlives the process.
-        struct PrivateServer;
-        impl Drop for PrivateServer {
+        // The session below starts a tmux server that outlives the process. Kill only this
+        // session: under `cargo test --lib` the other tests share the server, and an inherited
+        // `AOE_TMUX_SOCKET` may point at a developer's own server.
+        struct KillSessionOnDrop(Option<String>);
+        impl Drop for KillSessionOnDrop {
             fn drop(&mut self) {
-                let _ = crate::tmux::run_tmux_command_with_timeout(
-                    crate::tmux::tmux_query_command().arg("kill-server"),
-                );
+                if let Some(name) = self.0.as_deref() {
+                    let _ = crate::tmux::utils::kill_session_if_present(name);
+                }
             }
         }
-        let _server = PrivateServer;
+        let mut cleanup = KillSessionOnDrop(None);
         let mut spec = test_spec();
         spec.scratch = true;
         spec.view = crate::session::View::Terminal;
@@ -3913,6 +3915,12 @@ mod tests {
         let created =
             crate::server::session_spawn::spawn_structured_session(&state.session_service, spec)
                 .await;
+        if let Ok(outcome) = &created {
+            cleanup.0 = Some(crate::tmux::Session::generate_name(
+                &outcome.instance.id,
+                &outcome.instance.title,
+            ));
+        }
         assert!(
             launched.exists(),
             "on_launch did not run: {:?}",
