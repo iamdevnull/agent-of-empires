@@ -7,7 +7,7 @@ mod dialogs;
 #[cfg(test)]
 mod file_watch_tests;
 pub(crate) use icons::get_indent;
-mod icons;
+pub(in crate::tui) mod icons;
 mod input;
 pub(crate) mod keybinds;
 mod last_prompt;
@@ -33,7 +33,7 @@ mod status;
 mod store_move;
 mod suggested;
 #[cfg(test)]
-mod tests;
+pub(in crate::tui) mod tests;
 pub(crate) mod update_bar;
 mod user_action;
 mod watchers;
@@ -263,6 +263,7 @@ impl PendingStructuredInput {
         (self.completed, self.draft)
     }
 
+    #[cfg(test)]
     pub(super) fn from_parts(completed: Vec<String>, draft: String) -> Self {
         Self { completed, draft }
     }

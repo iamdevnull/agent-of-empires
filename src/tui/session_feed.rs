@@ -46,6 +46,75 @@ fn classify_connect_failure(error: &anyhow::Error) -> SessionFeedResult {
     }
 }
 
+/// A reachable local Daemon on this protocol but another aoe version.
+#[derive(Debug, Clone)]
+pub(crate) struct VersionMismatch {
+    pub attention: crate::tui::dialogs::DaemonAttention,
+    /// Both versions, for the Connections row.
+    pub detail: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum VersionOrder {
+    Older,
+    Newer,
+}
+
+/// `None` when the versions match. An unknown or unparsable Daemon version counts as older.
+fn compare_versions(daemon: Option<&str>, app: &str) -> Option<VersionOrder> {
+    let parse = |version: &str| semver::Version::parse(version).ok();
+    let (Some(daemon), Some(app)) = (daemon.and_then(parse), parse(app)) else {
+        return Some(VersionOrder::Older);
+    };
+    match daemon.cmp(&app) {
+        std::cmp::Ordering::Equal => None,
+        std::cmp::Ordering::Less => Some(VersionOrder::Older),
+        std::cmp::Ordering::Greater => Some(VersionOrder::Newer),
+    }
+}
+
+/// `pid` is the peer-verified Daemon; without one no restart is offered.
+fn version_mismatch(daemon: Option<&str>, pid: Option<u32>) -> Option<VersionMismatch> {
+    use crate::daemon::OutdatedDaemonRemedy as Remedy;
+    use crate::tui::dialogs::{DaemonAttention, SkewRemedy};
+    let app = env!("CARGO_PKG_VERSION");
+    let remedy = match compare_versions(daemon, app)? {
+        VersionOrder::Newer => SkewRemedy::Newer,
+        VersionOrder::Older => {
+            match pid.map_or(Remedy::External, crate::cli::serve::outdated_daemon_remedy) {
+                Remedy::Restart(daemon) => SkewRemedy::Restart(daemon),
+                Remedy::Command => SkewRemedy::Command,
+                Remedy::External => SkewRemedy::Manual,
+            }
+        }
+    };
+    let daemon = daemon.map_or("unknown version".to_owned(), |version| {
+        format!("v{version}")
+    });
+    Some(VersionMismatch {
+        attention: DaemonAttention::VersionSkew(remedy),
+        detail: format!("{daemon}, AoE is v{app}"),
+    })
+}
+
+/// The Daemon's version and pid from one peer-verified probe. Without a verified peer the
+/// handshake version is all there is, and there is no pid.
+async fn pinned_daemon(
+    client: &crate::daemon::DaemonClient,
+    handshake_version: Option<String>,
+) -> (Option<String>, Option<u32>) {
+    if client.unix_path().is_none() {
+        return (handshake_version, None);
+    }
+    let Ok(Some(pid)) = tokio::task::spawn_blocking(crate::cli::serve::daemon_pid).await else {
+        return (handshake_version, None);
+    };
+    match client.runtime_info_for_peer(pid).await {
+        Ok(info) => (info.app_version, Some(pid)),
+        Err(_) => (handshake_version, None),
+    }
+}
+
 /// Where the sidebar's daemon-owned state currently comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SidebarSource {
@@ -253,6 +322,43 @@ impl NativeLease {
             generation: 1,
             cancelled: Arc::new(AtomicBool::new(false)),
         }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct NativeInputLease {
+    grant: Arc<AtomicU64>,
+    generation: u64,
+}
+
+impl NativeInputLease {
+    pub(crate) fn is_valid(&self) -> bool {
+        self.grant.load(Ordering::SeqCst) == self.generation
+    }
+
+    pub(crate) fn same_authority(&self, other: &Self) -> bool {
+        self.generation == other.generation && Arc::ptr_eq(&self.grant, &other.grant)
+    }
+
+    pub(crate) fn with_valid_effect<T>(&self, effect: impl FnOnce() -> T) -> Option<T> {
+        if !self.is_valid() {
+            return None;
+        }
+        let result = effect();
+        self.is_valid().then_some(result)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn valid_for_test() -> Self {
+        Self {
+            grant: Arc::new(AtomicU64::new(1)),
+            generation: 1,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn revoke_for_test(&self) {
+        set_grant(&self.grant, false);
     }
 }
 
@@ -508,6 +614,7 @@ fn set_grant(grant: &AtomicU64, allowed: bool) {
         ((value & 1 == 1) != allowed).then(|| value + 1)
     });
 }
+
 async fn run_namespace(
     client: &crate::daemon::DaemonClient,
     request: crate::daemon::NamespaceMutation,
@@ -874,6 +981,7 @@ pub struct SessionFeed {
     cityhall: Arc<AtomicBool>,
     /// Whether the attached Daemon serves read-only, also a handshake property.
     read_only: Arc<AtomicBool>,
+    version_mismatch: Arc<std::sync::Mutex<Option<VersionMismatch>>>,
     commands: Option<tokio::sync::mpsc::Sender<SessionCommand>>,
     pending: HashMap<String, PendingCommand>,
     pending_creations: HashMap<String, PendingCreation>,
@@ -916,6 +1024,7 @@ impl SessionFeed {
             native_grant: Arc::new(AtomicU64::new(0)),
             cityhall: Arc::new(AtomicBool::new(false)),
             read_only: Arc::new(AtomicBool::new(false)),
+            version_mismatch: Arc::default(),
             commands: None,
             pending: HashMap::new(),
             pending_creations: HashMap::new(),
@@ -940,6 +1049,7 @@ impl SessionFeed {
             task.abort();
         }
         self.commands = None;
+        (self.sender, self.receiver) = tokio::sync::watch::channel(None);
     }
 
     pub(crate) fn connect_prepared(&mut self, profile: String, prepared: Option<Prepared>) {
@@ -961,6 +1071,8 @@ impl SessionFeed {
         self.cityhall = cityhall.clone();
         let read_only = Arc::new(AtomicBool::new(false));
         self.read_only = read_only.clone();
+        let mismatch_cell = Arc::new(std::sync::Mutex::new(None));
+        self.version_mismatch = mismatch_cell.clone();
         let (commands, requests) = tokio::sync::mpsc::channel::<SessionCommand>(COMMAND_CAPACITY);
         self.commands = Some(commands);
         let (progress, progress_receiver) = tokio::sync::watch::channel(None);
@@ -986,6 +1098,13 @@ impl SessionFeed {
                 diagnostics.send_replace(connection.info().owner_diagnostics.clone());
                 cityhall.store(connection.info().cityhall_mode, Ordering::SeqCst);
                 read_only.store(connection.info().read_only, Ordering::SeqCst);
+                let (app_version, pid) =
+                    pinned_daemon(&client, connection.info().app_version.clone()).await;
+                let mismatch = tokio::task::spawn_blocking(move || {
+                    version_mismatch(app_version.as_deref(), pid)
+                })
+                .await?;
+                *mismatch_cell.lock().unwrap() = mismatch;
                 set_grant(&grant, connection.mutations_allowed());
                 set_grant(&native_grant, connection.native_interaction_allowed());
                 quit_control.send_replace(Some(QuitCancellationHandle {
@@ -1138,6 +1257,10 @@ impl SessionFeed {
         self.read_only.load(Ordering::SeqCst)
     }
 
+    pub(crate) fn version_mismatch(&self) -> Option<VersionMismatch> {
+        self.version_mismatch.lock().unwrap().clone()
+    }
+
     pub(crate) fn native_interaction_available(&self) -> bool {
         self.native_grant.load(Ordering::SeqCst) & 1 == 1
             && self
@@ -1146,15 +1269,14 @@ impl SessionFeed {
                 .is_some_and(|commands| !commands.is_closed())
     }
 
-    pub(crate) fn native_input_lease(&self) -> Option<NativeLease> {
+    pub(crate) fn native_input_lease(&self) -> Option<NativeInputLease> {
         let generation = self.native_grant.load(Ordering::SeqCst);
         if generation & 1 == 0 || !self.native_interaction_available() {
             return None;
         }
-        Some(NativeLease {
+        Some(NativeInputLease {
             grant: self.native_grant.clone(),
             generation,
-            cancelled: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -1484,6 +1606,7 @@ impl SessionFeed {
                 crate::daemon::UpdateDiffBaseBody {
                     base_branch,
                     repo: None,
+                    expected_generation: None,
                 },
             )),
             None,
@@ -2704,6 +2827,11 @@ impl SessionFeed {
     }
 
     #[cfg(test)]
+    pub(crate) fn set_version_mismatch_for_test(&self, mismatch: Option<VersionMismatch>) {
+        *self.version_mismatch.lock().unwrap() = mismatch;
+    }
+
+    #[cfg(test)]
     pub(crate) fn set_cityhall_for_test(&self, cityhall: bool) {
         self.cityhall.store(cityhall, Ordering::SeqCst);
     }
@@ -2795,6 +2923,51 @@ impl Drop for SessionFeed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_input_effect_drops_a_result_revoked_while_running() {
+        let lease = NativeInputLease::valid_for_test();
+        let revoker = lease.clone();
+        let sentinel = Arc::new(());
+        let result = lease.with_valid_effect(|| {
+            revoker.revoke_for_test();
+            sentinel.clone()
+        });
+        assert!(result.is_none());
+        assert_eq!(Arc::strong_count(&sentinel), 1);
+    }
+
+    #[test]
+    fn a_daemon_on_another_aoe_version_is_outdated_unless_it_is_newer() {
+        use super::{compare_versions, VersionOrder::*};
+        // (daemon version, this aoe, expected)
+        let cases = [
+            (Some("1.22.1"), "1.22.1", None),
+            (Some("1.22.0"), "1.22.1", Some(Older)),
+            (Some("1.21.9"), "1.22.1", Some(Older)),
+            (Some("1.22.1-rc.1"), "1.22.1", Some(Older)),
+            (None, "1.22.1", Some(Older)),
+            (Some("not a version"), "1.22.1", Some(Older)),
+            (Some("1.23.0"), "1.22.1", Some(Newer)),
+        ];
+        for (daemon, app, expected) in cases {
+            assert_eq!(
+                compare_versions(daemon, app),
+                expected,
+                "{daemon:?} vs {app}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_outdated_daemon_without_a_verified_peer_is_never_offered_a_restart() {
+        use crate::tui::dialogs::{DaemonAttention, SkewRemedy};
+        let skew = version_mismatch(Some("0.0.1"), None).expect("older Daemon");
+        assert_eq!(
+            skew.attention,
+            DaemonAttention::VersionSkew(SkewRemedy::Manual)
+        );
+    }
 
     #[test]
     fn create_transport_timeout_is_not_reported_as_refusal() {
@@ -3070,6 +3243,7 @@ mod tests {
             || {
                 SessionRequest::Mutation(SessionMutation::Snooze(crate::daemon::UpdateSnoozeBody {
                     minutes: Some(30),
+                    use_default: false,
                 }))
             },
             || {

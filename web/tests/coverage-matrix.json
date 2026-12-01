@@ -1,6 +1,5 @@
 {
-  "$schema": "./coverage-matrix.schema.md",
-  "description": "Surface/flow coverage matrix for the agent-of-empires web dashboard. Every component file under web/src/components/** must appear in at least one entry's `components` list (covered, deferred, or out-of-scope), or in coverage-matrix.exempt.json. CI validates this on every PR via tests/validate-coverage-matrix.mjs.",
+  "description": "Surface/flow coverage matrix for the agent-of-empires web dashboard. Every component file under web/src/components/** must appear in at least one entry's `components` list (covered, deferred, or out-of-scope), or in coverage-matrix.exempt.json. Each surface's `id` is unique. CI validates this on every PR via tests/validate-coverage-matrix.mjs.",
   "surfaces": [
     {
       "id": "files.edit-eligibility-recovery",
@@ -138,7 +137,10 @@
         "tests/diff-scope.spec.ts",
         "src/components/diff/__tests__/DiffScopePicker.test.tsx",
         "src/hooks/useDiffFiles.test.ts",
-        "src/lib/__tests__/diffScope.test.ts"
+        "src/hooks/useDiffFilesRefetch.test.ts",
+        "src/hooks/useFileContents.test.ts",
+        "src/lib/__tests__/diffScope.test.ts",
+        "src/lib/__tests__/diffSelection.test.ts"
       ],
       "components": [
         "web/src/components/diff/DiffScopePicker.tsx",
@@ -355,7 +357,9 @@
         "src/hooks/useMobileViewportLock.test.ts",
         "src/components/__tests__/LiveTerminalView.recover.test.tsx",
         "src/components/__tests__/LiveTerminalView.restart.test.tsx",
-        "src/components/__tests__/LiveTerminalView.keyboardResume.test.tsx"
+        "src/components/__tests__/LiveTerminalView.keyboardResume.test.tsx",
+        "src/hooks/useMobileKeyboard.test.ts",
+        "src/components/__tests__/MobileLiveTerminal.submitKeyboard.test.tsx"
       ],
       "components": [
         "web/src/App.tsx",
@@ -1147,7 +1151,8 @@
       "components": [
         "web/src/components/settings/SettingsSearch.tsx",
         "web/src/components/settings/settingsSearchIndex.ts"
-      ]
+      ],
+      "notes": "A row is found by its label, the summary it shows, its section and its field, not by the developer description. #5838."
     },
     {
       "id": "suggestions.review-and-start",
@@ -1438,7 +1443,7 @@
       "risk": "medium",
       "specs": ["tests/toast-keyboard.spec.ts"],
       "components": ["web/src/components/Toasts.tsx"],
-      "notes": "In a real browser, a session push toast and a plugin ui.open_url link toast are reached with Tab (the opener first, Dismiss after it); Enter or Space opens the target exactly once (window.open and the open-session event are counted), and Dismiss from the keyboard removes the toast without opening anything."
+      "notes": "In a real browser, a session push toast and a plugin ui.open_url link toast are reached with Tab (the opener first, Dismiss after it); Enter or Space opens the target exactly once (window.open and the open-session event are counted), and Dismiss from the keyboard removes the toast without opening anything. Activating a toast never leaves focus on the page body: it moves to the next toast's opener, else an earlier one, else the control focused before the keyboard entered the toast column."
     },
     {
       "id": "settings.security-readonly",
@@ -1728,11 +1733,13 @@
         "src/components/session-wizard/__tests__/CreateFailureBox.test.tsx",
         "src/components/session-wizard/createFailureView.test.ts",
         "src/components/__tests__/Toasts.test.tsx",
-        "src/hooks/__tests__/useWizardReopen.test.tsx"
+        "src/hooks/__tests__/useWizardReopen.test.tsx",
+        "src/components/__tests__/DialogLoading.test.tsx"
       ],
       "components": [
         "web/src/components/DirectoryBrowser.tsx",
         "web/src/components/session-wizard/SessionWizard.tsx",
+        "web/src/components/DialogLoading.tsx",
         "web/src/components/session-wizard/LaunchFooter.tsx",
         "web/src/components/session-wizard/steps/AgentPickerEssentials.tsx",
         "web/src/components/session-wizard/steps/AgentPanel.tsx",
@@ -1912,6 +1919,20 @@
         "web/src/components/ProjectFormModal.tsx",
         "web/src/lib/registeredProjects.ts",
         "web/src/lib/api.ts"
+      ]
+    },
+    {
+      "id": "wizard.project-agent-override",
+      "notes": "A Project's default_tool is the agent the wizard starts on: it outranks the Profile's session.default_tool and a remembered last-used tool, a hand-picked or prefilled agent outranks it, a Project that sets none inherits the Profile's, and leaving for scratch drops it.",
+      "kind": "vitest",
+      "risk": "medium",
+      "specs": [
+        "src/components/session-wizard/wizardReducer.test.ts",
+        "src/components/session-wizard/__tests__/SessionWizard.projectWorktreeOverride.test.tsx"
+      ],
+      "components": [
+        "web/src/components/session-wizard/SessionWizard.tsx",
+        "web/src/components/session-wizard/wizardReducer.ts"
       ]
     },
     {
@@ -2605,6 +2626,8 @@
         "src/components/__tests__/WorkspaceSidebarTrash.test.tsx",
         "src/components/__tests__/TrashReadFailed.test.tsx",
         "tests/session-trash-read-failure.spec.ts",
+        "tests/session-trash.spec.ts",
+        "tests/live/session-list-revalidation.spec.ts",
         "tests/plugin-pages.spec.ts"
       ],
       "components": [
@@ -2997,7 +3020,7 @@
         "web/src/components/TopBar.tsx",
         "web/src/App.tsx"
       ],
-      "notes": "TopBar page buttons and palette entries appear only with a declared page, the button marking the open page; the route hides the sidebar, mints a page ticket before framing, and Back pops history. A fixture page served under the daemon's page CSP proves the sandboxed frame cannot read storage, cookies or call the API. A bridge fixture page round-trips ready, sessions.list, plugins.uiState, its own action, session.archive, session.trash and openSession, a page without session.write is refused both lifecycle calls, and it receives a theme change without reloading; with split view on, openSession shows the session below the page with its docks, in `?session=` rather than navigating, pushes the selection, maximizes over the page without reloading it, and Open full navigates; session.contextMenu opens the sidebar's session menu at the frame-relative point, resolves with a picked page item or null, opens the snooze picker and a rename dialog that PATCHes the title, and a click over the frame dismisses it; a page that navigates to another plugin's page before ready never hands that page the bridge; a page that declares `deep_link` gets the URL's `?link=` value over the bridge (never in the frame URL), a page without it or an unsafe value gets null, and a notification toast carrying a link keeps its tone and opens the page on that item. Mint ordering, empty states, the nonce-checked ready-only channel handoff, theme pushes, teardown on a second load and remount resets are unit-tested in PluginPageView.test.tsx; envelope validation and gating in pluginBridge.test.ts; the ticket's server side in src/server/api/plugins.rs. Session lists carry canonical runtime epoch/revision headers, and rename completion consumes a matching advancing receipt and outcome."
+      "notes": "TopBar page buttons and palette entries appear only with a declared page, the button marking the open page; the route hides the sidebar, mints a page ticket before framing, and Back pops history. A page click that calls openSession with newTab opens `/session/<id>` in a new tab, in split view too, leaving the page and the split as they were. A fixture page served under the daemon's page CSP proves the sandboxed frame cannot read storage, cookies or call the API. A bridge fixture page round-trips ready, sessions.list, plugins.uiState, its own action, session.archive, session.trash and openSession, a page without session.write is refused both lifecycle calls, and it receives a theme change without reloading; with split view on, openSession shows the session below the page with its docks, in `?session=` rather than navigating, pushes the selection, maximizes over the page without reloading it, and Open full navigates; session.contextMenu opens the sidebar's session menu at the frame-relative point, resolves with a picked page item or null, opens the snooze picker and a rename dialog that PATCHes the title, and a click over the frame dismisses it; a page that navigates to another plugin's page before ready never hands that page the bridge; a page that declares `deep_link` gets the URL's `?link=` value over the bridge (never in the frame URL), a page without it or an unsafe value gets null, and a notification toast carrying a link keeps its tone and opens the page on that item. Mint ordering, empty states, the nonce-checked ready-only channel handoff, theme pushes, teardown on a second load and remount resets are unit-tested in PluginPageView.test.tsx; envelope validation and gating in pluginBridge.test.ts; the ticket's server side in src/server/api/plugins.rs. Session lists carry canonical runtime epoch/revision headers, and rename completion consumes a matching advancing receipt and outcome."
     },
     {
       "id": "sidebar.plugin-row-slots",
@@ -3057,8 +3080,13 @@
       "id": "sidebar.nested-axis-pure",
       "kind": "vitest",
       "risk": "high",
-      "specs": ["src/lib/__tests__/sidebarGroups.test.ts"],
-      "components": ["web/src/lib/sidebarGroups.ts"]
+      "specs": ["src/lib/__tests__/sidebarGroups.test.ts", "src/components/__tests__/WorkspaceSidebarView.test.tsx"],
+      "components": [
+        "web/src/lib/sidebarGroups.ts",
+        "web/src/components/sidebar/GroupLists.tsx",
+        "web/src/components/sidebar/filterGroups.ts"
+      ],
+      "notes": "Under Repository a Group named after its repository has no header: its rows sit under the repo header after the ungrouped rows, never collapsed, still matched by the repository's name and kept by Needs you; other Groups nest (#5896)."
     },
     {
       "id": "sidebar.nested-axis-live",
@@ -3070,7 +3098,7 @@
         "web/src/hooks/useNestedSidebarGroups.ts",
         "web/src/lib/sidebarGroups.ts"
       ],
-      "notes": "Repository: Groups nest under each repository header and ungrouped rows sit straight under it."
+      "notes": "Repository: Groups nest under each repository header; ungrouped rows, and a Group named after its repository, sit straight under it."
     },
     {
       "id": "session.lifecycle",
@@ -3215,7 +3243,7 @@
         "web/src/hooks/useAcpSession.ts",
         "web/src/lib/acpTypes.ts"
       ],
-      "notes": "A prompt a plugin sent through sessions.message.send carries a \"Sent by plugin\" label instead of passing for the user's own; the server stamps the sender on the row, and Send now on a queued row names it so the daemon keeps that sender."
+      "notes": "A prompt a plugin sent through sessions.message.send carries a \"Sent by plugin\" label instead of passing for the user's own; the server stamps the sender on the row, and Send now on a queued row names it so the daemon keeps that sender. A prompt another session sent over MCP carries a \"Sent by session\" label with the first 8 characters of the sender id."
     },
     {
       "id": "acp.agent-message-boundaries",
@@ -3433,14 +3461,15 @@
       "id": "diff-comments.send-flow",
       "kind": "mocked-playwright",
       "risk": "high",
-      "specs": ["tests/diff-comments.spec.ts"],
+      "specs": ["tests/diff-comments.spec.ts", "src/components/diff/comments/__tests__/SendCommentsDialog.test.tsx"],
       "components": [
         "web/src/components/diff/comments/SendCommentsDialog.tsx",
         "web/src/components/diff/comments/CloseOnEscape.tsx",
         "web/src/components/diff/comments/CommentsBanner.tsx",
         "web/src/components/diff/comments/CommentForm.tsx",
         "web/src/components/diff/comments/CommentCard.tsx"
-      ]
+      ],
+      "notes": "A refused send shows the server's non-empty JSON message, and falls back to the status line and body when none is usable. The draft stays editable."
     },
     {
       "id": "diff-comments.terminal-send-flow",
@@ -5728,7 +5757,7 @@
       ]
     },
     {
-      "id": "acp.tool-output-media",
+      "id": "acp.tool-output-media.thread",
       "kind": "mocked-playwright",
       "risk": "medium",
       "specs": [
@@ -6699,7 +6728,7 @@
         "web/src/components/settings/FormFields.tsx",
         "web/src/components/setup/steps/SandboxStep.tsx"
       ],
-      "notes": "Each Settings row shows its label, tags (Needs restart, Web dashboard only, Terminal app only, Structured view only, Linux only), a lock on passphrase rows, the summary as its plain line (none without a summary, plugin rows included), and its section.field key with a copy button. The setup wizard hides the key. Every control is named by its row label. #5302."
+      "notes": "Each Settings row shows its label, tags (Needs restart, Web dashboard only, Terminal app only, Structured view only, Linux only), a lock on passphrase rows, the summary as its plain line (none without a summary, plugin rows included), and its section.field key with a copy button. The setup wizard hides the key. Every control is named by its row label and described by its tags, lock and summary; clicking the label focuses a single control, and a composite (list, object list, the logging, smart-rename-model and ACP defaults widgets) is a group named by the label. #5302, #5838."
     },
     {
       "id": "settings.row-key-reveal",

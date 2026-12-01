@@ -2143,16 +2143,23 @@ pub struct NoticePolicy {
 }
 
 impl NoticePolicy {
-    /// Whether a notice of `severity` that has been visible for `age` is
-    /// hidden. Errors are never hidden: they are failures, not advisories.
-    pub fn hides(&self, severity: &str, age: std::time::Duration) -> bool {
+    /// When a notice of `severity` first seen at `first_seen` is hidden: `None`
+    /// if never (errors are failures, not advisories), `first_seen` itself when
+    /// hidden at once.
+    pub fn hides_at(
+        &self,
+        severity: &str,
+        first_seen: std::time::Instant,
+    ) -> Option<std::time::Instant> {
         if severity == "error" {
-            return false;
+            return None;
         }
         match self.display {
-            NoticeDisplay::Persistent => false,
-            NoticeDisplay::Hidden => true,
-            NoticeDisplay::Timeout => age.as_secs() >= u64::from(self.timeout_secs),
+            NoticeDisplay::Persistent => None,
+            NoticeDisplay::Hidden => Some(first_seen),
+            NoticeDisplay::Timeout => {
+                Some(first_seen + std::time::Duration::from_secs(u64::from(self.timeout_secs)))
+            }
         }
     }
 }
@@ -2782,6 +2789,53 @@ pub struct ServeConfig {
         summary = "Public port for a Tailscale Funnel, so two Daemons on one machine can each have one. In config.toml write it quoted, as funnel_port = \"8443\"."
     )]
     pub funnel_port: FunnelPort,
+
+    /// Open a public tunnel for a Daemon that AoE autostarts, as `aoe serve --remote` does.
+    /// An explicit `aoe serve` ignores it. The passphrase comes from `AOE_SERVE_PASSPHRASE`.
+    #[serde(default)]
+    #[setting(
+        label = "Remote access on autostart",
+        widget = "toggle",
+        global_only,
+        web = "elevation:exposes the Daemon to the public internet",
+        summary = "Open a public tunnel the next time AoE autostarts the Daemon. Needs AOE_SERVE_PASSPHRASE. `aoe serve --restart` keeps the running exposure."
+    )]
+    pub remote: bool,
+
+    /// Named Cloudflare Tunnel for an autostarted Daemon with `remote` on. Requires
+    /// `tunnel_url`. Blank means unset.
+    #[serde(default)]
+    #[setting(
+        label = "Tunnel name",
+        widget = "optional_text",
+        global_only,
+        web = "elevation:chooses where the Daemon is exposed",
+        summary = "Use this named Cloudflare Tunnel for remote access. Leave empty to let AoE pick Tailscale Funnel when available, otherwise a Cloudflare quick tunnel. Applies on the next autostart."
+    )]
+    pub tunnel_name: Option<String>,
+
+    /// Hostname of the named tunnel, such as `aoe.example.com`. Used with `tunnel_name`.
+    /// Blank means unset.
+    #[serde(default)]
+    #[setting(
+        label = "Tunnel hostname",
+        widget = "optional_text",
+        global_only,
+        web = "elevation:chooses where the Daemon is exposed",
+        summary = "Public hostname of the named tunnel, such as aoe.example.com. Applies on the next autostart."
+    )]
+    pub tunnel_url: Option<String>,
+
+    /// Skip Tailscale Funnel and use Cloudflare for an autostarted Daemon with `remote` on.
+    #[serde(default)]
+    #[setting(
+        label = "Skip Tailscale",
+        widget = "toggle",
+        global_only,
+        web = "elevation:chooses where the Daemon is exposed",
+        summary = "Use Cloudflare for remote access even when Tailscale is installed. Applies on the next autostart."
+    )]
+    pub no_tailscale: bool,
 }
 
 impl Default for ServeConfig {
@@ -2789,6 +2843,10 @@ impl Default for ServeConfig {
         Self {
             port: DEFAULT_SERVE_PORT,
             funnel_port: FunnelPort::default(),
+            remote: false,
+            tunnel_name: None,
+            tunnel_url: None,
+            no_tailscale: false,
         }
     }
 }
@@ -4294,6 +4352,15 @@ pub(crate) type ReadFile<'a> = &'a dyn Fn(&Path) -> FileRead;
 pub(crate) fn read_file(path: &Path) -> FileRead {
     FileRead {
         dir: path.parent().and_then(|dir| fs::canonicalize(dir).ok()),
+        ..read_file_bytes(path)
+    }
+}
+
+/// [`read_file`] without the directory identity, for a file whose location is compared
+/// only through its bytes.
+pub(crate) fn read_file_bytes(path: &Path) -> FileRead {
+    FileRead {
+        dir: None,
         content: fs::read(path)
             .map(std::sync::Arc::from)
             .map_err(|error| (error.kind(), fs::symlink_metadata(path).is_ok())),
@@ -4779,7 +4846,7 @@ mod tests {
 
     #[test]
     fn notice_policy_hides_by_display_severity_and_age() {
-        use std::time::Duration;
+        use std::time::{Duration, Instant};
 
         let policy = |display| NoticePolicy {
             display,
@@ -4795,9 +4862,13 @@ mod tests {
             (NoticeDisplay::Timeout, "warning", 10, true),
             (NoticeDisplay::Timeout, "error", 999, false),
         ];
+        let first_seen = Instant::now();
         for (display, severity, age, hidden) in cases {
+            let now = first_seen + secs(age);
             assert_eq!(
-                policy(display).hides(severity, secs(age)),
+                policy(display)
+                    .hides_at(severity, first_seen)
+                    .is_some_and(|at| now >= at),
                 hidden,
                 "{display:?} {severity} {age}s"
             );

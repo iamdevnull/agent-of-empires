@@ -1145,6 +1145,7 @@ mod tests {
                 merged_prompt_ids: Vec::new(),
                 synthesized: false,
                 origin_plugin: None,
+                origin_session: None,
                 origin: crate::daemon::PromptOrigin::Unknown,
             },
             Event::Stopped {
@@ -1625,6 +1626,7 @@ mod tests {
                     woke_idle_dormant: false,
                     prompt_ids: Vec::new(),
                     synthesized: false,
+                    origin_session: None,
                     no_revive: false,
                     origin: crate::daemon::PromptOrigin::Unknown,
                 },
@@ -1640,6 +1642,7 @@ mod tests {
                 None,
                 crate::server::session_service::QueueSender {
                     plugin: Some("cron".into()),
+                    session: None,
                     origin: crate::daemon::PromptOrigin::Unknown,
                 },
             )
@@ -1726,6 +1729,7 @@ mod tests {
                     woke_idle_dormant: false,
                     prompt_ids: Vec::new(),
                     synthesized: false,
+                    origin_session: None,
                     no_revive: false,
                     origin: crate::daemon::PromptOrigin::Unknown,
                 },
@@ -1741,6 +1745,7 @@ mod tests {
                 None,
                 crate::server::session_service::QueueSender {
                     plugin: Some("cron".into()),
+                    session: None,
                     origin: crate::daemon::PromptOrigin::Unknown,
                 },
             )

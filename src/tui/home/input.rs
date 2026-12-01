@@ -2649,6 +2649,18 @@ impl HomeView {
             }
         }
 
+        if self.connections_view.is_some()
+            && key.code == KeyCode::Char('r')
+            && key.modifiers == KeyModifiers::NONE
+        {
+            if let Some(crate::tui::dialogs::DaemonAttention::VersionSkew(
+                crate::tui::dialogs::SkewRemedy::Restart(daemon),
+            )) = self.daemon_attention()
+            {
+                self.connections_view = None;
+                return Some(Action::RestartDaemon(daemon));
+            }
+        }
         if let Some(view) = &mut self.connections_view {
             match view.handle_key(key, self.strict_hotkeys, std::time::Instant::now()) {
                 DialogResult::Continue => {}
@@ -3606,6 +3618,9 @@ impl HomeView {
                 }
             }
             ActionId::ActivateAlt => {
+                if self.focus_suggestions_pane() {
+                    return None;
+                }
                 let live_key = self.selected_session.as_deref().map(|id| self.live_key(id));
                 // Neither meaning has a pane to reach in a structured view, so the press
                 // takes the session's native view through the same activation as
@@ -7938,8 +7953,13 @@ impl HomeView {
                 return;
             }
         }
-        let Some(response) = crate::agents::get_agent(&tool).and_then(|a| a.permission_response)
-        else {
+        // A declared pane never takes the native keys of the agent it replaced.
+        let definition = if inst.declared_agent().is_some() {
+            crate::agents::get_agent(&tool)
+        } else {
+            crate::agents::execution_definition(&tool, &inst.command)
+        };
+        let Some(response) = definition.and_then(|a| a.permission_response) else {
             self.info_dialog = Some(InfoDialog::new(
                 "Not Supported",
                 &format!("{} doesn't support quick permission responses yet.", tool),
